@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>i love you</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #030306;
+      color: #e5e7eb;
+      overflow: hidden;
+      font-family: "SF Mono", Menlo, Monaco, Consolas, monospace;
+      -webkit-tap-highlight-color: transparent;
+    }
+    canvas#stars, canvas#stage {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    canvas#stars { z-index: 0; }
+    canvas#stage { z-index: 1; cursor: pointer; }
+
+    .lock {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: rgba(3, 3, 6, 0.94);
+      backdrop-filter: blur(8px);
+      padding: 24px;
+    }
+    .lock.hidden { display: none; }
+    .lock-title {
+      font-family: "Snell Roundhand", "Apple Chancery", Georgia, cursive;
+      font-style: italic;
+      font-size: 40px;
+      color: #ff2a55;
+      text-shadow: 0 0 22px rgba(255, 42, 85, 0.7);
+    }
+    .lock input {
+      width: 210px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(255, 255, 255, 0.06);
+      color: #fff;
+      font-size: 18px;
+      text-align: center;
+      letter-spacing: 0.25em;
+      outline: none;
+    }
+    .lock button {
+      padding: 9px 26px;
+      border-radius: 10px;
+      border: none;
+      background: #e11d48;
+      color: #fff;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .lock-err { min-height: 18px; font-size: 12px; color: #fda4af; }
+
+    .overlay-text {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: clamp(128px, 22vh, 190px);
+      z-index: 2;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+    .script-caption {
+      min-height: 56px;
+      font-family: "Snell Roundhand", "Apple Chancery", "Brush Script MT", Georgia, cursive;
+      font-style: italic;
+      font-weight: 500;
+      font-size: clamp(34px, 7vw, 62px);
+      color: #ff244e;
+      text-shadow:
+        0 0 10px rgba(255, 36, 78, 0.9),
+        0 0 28px rgba(255, 36, 78, 0.65),
+        0 0 48px rgba(225, 29, 72, 0.45);
+    }
+    .retry-hint {
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      color: rgba(255, 255, 255, 0.62);
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity 0.7s ease, transform 0.7s ease;
+    }
+    .retry-hint.show { opacity: 1; transform: translateY(0); }
+
+    .hud-bottom {
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      z-index: 2;
+      pointer-events: none;
+      padding: 10px 14px 14px;
+      background: linear-gradient(to top, rgba(3, 3, 6, 0.95) 45%, rgba(3, 3, 6, 0));
+    }
+    .meta {
+      display: flex; justify-content: space-between; align-items: flex-end;
+      font-size: 11px; color: rgba(255, 255, 255, 0.62); margin-bottom: 6px;
+    }
+    .meta-left div { line-height: 1.35; }
+    .code-box {
+      font-size: 11px; line-height: 1.35; color: rgba(229, 231, 235, 0.78);
+      white-space: pre-wrap; max-width: 820px;
+    }
+    .code-line { display: flex; gap: 10px; }
+    .ln { color: rgba(255, 255, 255, 0.3); width: 22px; text-align: right; flex-shrink: 0; }
+    .cursor {
+      display: inline-block; width: 7px; height: 12px;
+      background: rgba(255, 255, 255, 0.85); vertical-align: -2px;
+      animation: blink 0.9s steps(1) infinite;
+    }
+    @keyframes blink { 50% { opacity: 0; } }
+  </style>
+</head>
+<body>
+  <canvas id="stars"></canvas>
+  <canvas id="stage"></canvas>
+
+  <div id="lock" class="lock">
+    <div class="lock-title">Hanen</div>
+    <input id="pass" type="password" inputmode="numeric" maxlength="12" placeholder="••••••" autocomplete="off" />
+    <button id="unlockBtn" type="button">Open</button>
+    <div id="err" class="lock-err"></div>
+  </div>
+
+  <div class="overlay-text">
+    <div id="caption" class="script-caption"></div>
+    <div id="retryHint" class="retry-hint">Tap to try again</div>
+  </div>
+
+  <div class="hud-bottom">
+    <div class="meta">
+      <div class="meta-left">
+        <div>@you · 2026</div>
+        <div id="status">letter sealed</div>
+        <div id="count">letters 0</div>
+      </div>
+      <div id="fps">running ~ 30 fps</div>
+    </div>
+    <div id="codeBox" class="code-box"></div>
+  </div>
+
+  <script>
+    const PASS = "732012";
+    const WORD = "Hanen";
+    const FINAL_TEXT = "i love you";
+    const PACE = 0.55;
+
+    const lockEl = document.getElementById("lock");
+    const passEl = document.getElementById("pass");
+    const unlockBtn = document.getElementById("unlockBtn");
+    const errEl = document.getElementById("err");
+
+    const starsCanvas = document.getElementById("stars");
+    const sctx = starsCanvas.getContext("2d");
+    const stageCanvas = document.getElementById("stage");
+    const ctx = stageCanvas.getContext("2d");
+
+    const captionEl = document.getElementById("caption");
+    const retryHintEl = document.getElementById("retryHint");
+    const statusEl = document.getElementById("status");
+    const countEl = document.getElementById("count");
+    const codeBox = document.getElementById("codeBox");
+
+    const CODE_LINES = [
+      [70, "def envelope(opening, noise):"],
+      [71, '    """Returns (chars, colors, mask) for the envelope with its flap opened by opening."""'],
+      [72, "    r, c = np.mgrid[0:ROWS, 0:COLS]"],
+      [73, "    u = (c - EC) / EW                         # -1..1"],
+      [74, "    v = (r - (ER - EH)) / (2 * EH)           # 0 at the top, 1 at the bottom"],
+      [75, "    inside = (np.abs(u) <= 1) & (v >= 0) & (v <= 1)"]
+    ];
+
+    function smoothstep(e0, e1, x) {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    }
+
+    let W = 0, H = 0, dpr = 1;
+    let stars = [];
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = window.innerWidth;
+      H = window.innerHeight;
+      starsCanvas.width = W * dpr; starsCanvas.height = H * dpr;
+      stageCanvas.width = W * dpr; stageCanvas.height = H * dpr;
+      sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      stars = Array.from({ length: 180 }, () => ({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        r: Math.random() * 1.3 + 0.3,
+        vy: Math.random() * 0.16 + 0.04,
+        p: Math.random() * Math.PI * 2
+      }));
+    }
+    resize();
+    window.addEventListener("resize", resize);
+
+    function drawStars() {
+      sctx.clearRect(0, 0, W, H);
+      for (const s of stars) {
+        s.p += 0.025;
+        s.y += s.vy;
+        if (s.y > H) { s.y = 0; s.x = Math.random() * W; }
+        const a = 0.2 + 0.75 * Math.abs(Math.sin(s.p));
+        sctx.fillStyle = `rgba(255,255,255,${a.toFixed(2)})`;
+        sctx.fillRect(s.x, s.y, s.r, s.r);
+      }
+      requestAnimationFrame(drawStars);
+    }
+    drawStars();
+
+    function renderCode(t) {
+      const chars = Math.min(260, Math.floor(t * 7));
+      let rem = chars, html = "";
+      for (let i = 0; i < CODE_LINES.length; i++) {
+        const [ln, line] = CODE_LINES[i];
+        if (rem <= 0 && i > 2) break;
+        const shown = line.slice(0, Math.max(0, rem));
+        rem -= line.length;
+        const last = rem <= 0 || i === CODE_LINES.length - 1;
+        html += `<div class="code-line"><span class="ln">${ln}</span><span>${shown.replace(/&/g,"&amp;").replace(/</g,"&lt;")}${last ? '<span class="cursor"></span>' : ""}</span></div>`;
+      }
+      codeBox.innerHTML = html;
+    }
+
+    function heartPath(c, cx, cy, size) {
+      c.beginPath();
+      c.moveTo(cx, cy + size * 0.42);
+      c.bezierCurveTo(cx - size * 1.15, cy - size * 0.22, cx - size * 0.65, cy - size * 1.05, cx, cy - size * 0.42);
+      c.bezierCurveTo(cx + size * 0.65, cy - size * 1.05, cx + size * 1.15, cy - size * 0.22, cx, cy + size * 0.42);
+      c.closePath();
+    }
+
+    function drawMouseCursor(x, y, clicking, alpha) {
+      if (alpha <= 0.01) return;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(x, y);
+      if (clicking) ctx.scale(0.84, 0.84);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(18, 13);
+      ctx.lineTo(10.5, 14.8);
+      ctx.lineTo(14.5, 23.5);
+      ctx.lineTo(11, 25);
+      ctx.lineTo(7, 16.5);
+      ctx.lineTo(0, 22);
+      ctx.closePath();
+      ctx.fillStyle = "#ffffff";
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = "#09090b";
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawEnvelopeScene(t, openP, fadeP, pulse, cursorState) {
+      const cx = W * 0.5;
+      const cy = H * 0.41;
+      const ew = Math.min(340, W * 0.76);
+      const eh = ew * 0.62;
+      const left = cx - ew / 2;
+      const top = cy - eh / 2;
+
+      ctx.save();
+      ctx.globalAlpha = 1 - fadeP;
+
+      // ظل ناعم خلف الظرف
+      ctx.shadowColor = "rgba(168, 85, 247, 0.28)";
+      ctx.shadowBlur = 24;
+
+      // جسم الظرف بتدرج أنعم وحواف مزدوجة خفيفة
+      const grad = ctx.createLinearGradient(left, top, left + ew, top + eh);
+      grad.addColorStop(0, "#2e1065");
+      grad.addColorStop(0.5, "#581c87");
+      grad.addColorStop(1, "#2e1065");
+      ctx.fillStyle = grad;
+      ctx.strokeStyle = "#f3e8ff";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(left, top, ew, eh, 14);
+      ctx.fill();
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // حروف Hanen خفيفة داخل الظرف
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(left + 7, top + 7, ew - 14, eh - 14, 10);
+      ctx.clip();
+      ctx.font = "600 10.5px ui-monospace, monospace";
+      ctx.fillStyle = "rgba(245, 208, 254, 0.17)";
+      for (let y = top + 20; y < top + eh; y += 17) {
+        for (let x = left + 10; x < left + ew; x += 48) {
+          ctx.fillText(WORD, x, y);
+        }
+      }
+
+      // طيات الزوايا السفلية الخفيفة (تعطي عمق ظرف حقيقي)
+      ctx.strokeStyle = "rgba(233, 213, 255, 0.28)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(left, top + eh);
+      ctx.lineTo(cx - ew * 0.14, top + eh * 0.56);
+      ctx.moveTo(left + ew, top + eh);
+      ctx.lineTo(cx + ew * 0.14, top + eh * 0.56);
+      ctx.stroke();
+      ctx.restore();
+
+      // الغطاء العلوي يفتح لفوق بنظافة
+      const flapLift = openP * eh * 0.62;
+      const flapGrad = ctx.createLinearGradient(cx, top, cx, top + eh * 0.46 - flapLift);
+      flapGrad.addColorStop(0, "#7e22ce");
+      flapGrad.addColorStop(1, "#4c1d95");
+      ctx.fillStyle = flapGrad;
+      ctx.strokeStyle = "#f3e8ff";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(left + 1, top + 1);
+      ctx.lineTo(left + ew - 1, top + 1);
+      ctx.lineTo(cx, top + eh * 0.45 - flapLift);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // شريط/ختم رفيع يضم الغطاء
+      ctx.strokeStyle = "rgba(251, 207, 232, 0.45)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(left + 14, top + 6);
+      ctx.lineTo(left + ew - 14, top + 6);
+      ctx.stroke();
+
+      // القلب الصغير المعدول في المنتصف
+      const hSize = ew * 0.088 * (1 + pulse * 0.18);
+      const hY = cy + eh * 0.13;
+      heartPath(ctx, cx, hY, hSize);
+      const hGrad = ctx.createRadialGradient(cx, hY - hSize * 0.2, 1.5, cx, hY, hSize * 1.2);
+      hGrad.addColorStop(0, "#ffd1dc");
+      hGrad.addColorStop(0.55, "#ff2a55");
+      hGrad.addColorStop(1, "#881337");
+      ctx.fillStyle = hGrad;
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255, 228, 230, 0.75)";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // تموج الكليك
+      if (pulse > 0) {
+        ctx.beginPath();
+        ctx.arc(cx, hY, hSize * (1 + (1 - pulse) * 1.8), 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 209, 220, ${pulse * 0.85})`;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+      }
+
+      ctx.restore();
+
+      // مؤشر الماوس يطلع من الجنب يروح للقلب الصغير ويكليك
+      if (cursorState.visible) {
+        const startX = W + 30;
+        const startY = H * 0.78;
+        const targetX = cx + 6;
+        const targetY = hY + 4;
+        const mx = startX + (targetX - startX) * cursorState.move;
+        const my = startY + (targetY - startY) * cursorState.move;
+        drawMouseCursor(mx, my, cursorState.clicking, cursorState.alpha);
+      }
+
+      return { targetX: cx + 6, targetY: hY + 4 };
+    }
+
+    function drawRoseScene(t, bloomP) {
+      const cx = W * 0.5;
+      const headY = H * 0.34;
+      const stemBottom = H * 0.74;
+      const rot = t * 0.55;
+
+      // العود الأخضر الطويل والعريض
+      const stemLen = (stemBottom - (headY + 26)) * smoothstep(0.05, 0.55, bloomP);
+      const stemGrad = ctx.createLinearGradient(cx - 10, headY, cx + 10, stemBottom);
+      stemGrad.addColorStop(0, "#15803d");
+      stemGrad.addColorStop(0.5, "#4ade80");
+      stemGrad.addColorStop(1, "#166534");
+      ctx.strokeStyle = stemGrad;
+      ctx.lineWidth = 11;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(cx, headY + 26);
+      ctx.quadraticCurveTo(cx + Math.sin(t * 0.8) * 12, headY + 26 + stemLen * 0.5, cx, headY + 26 + stemLen);
+      ctx.stroke();
+
+      // ورقتان خضراء
+      const leafP = smoothstep(0.25, 0.75, bloomP);
+      if (leafP > 0) {
+        ctx.save();
+        ctx.fillStyle = "#22c55e";
+        ctx.beginPath();
+        ctx.ellipse(cx - 38 * leafP, headY + stemLen * 0.62, 34 * leafP, 13 * leafP, -0.35, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#16a34a";
+        ctx.beginPath();
+        ctx.ellipse(cx + 38 * leafP, headY + stemLen * 0.5, 34 * leafP, 13 * leafP, 0.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // رأس الوردة الدوّار بطبقات بتلات واقعية
+      const maxR = Math.min(126, W * 0.28) * smoothstep(0.0, 0.95, bloomP);
+      const petals = 7;
+      for (let layer = 4; layer >= 1; layer--) {
+        const lr = maxR * (layer / 4);
+        for (let i = 0; i < petals; i++) {
+          const ang = (i / petals) * Math.PI * 2 + rot * (layer % 2 === 0 ? 1 : -0.7) + layer * 0.4;
+          const px = cx + Math.cos(ang) * lr * 0.42;
+          const py = headY + Math.sin(ang) * lr * 0.36;
+
+          const pGrad = ctx.createRadialGradient(px - 8, py - 8, 2, px, py, lr * 0.62);
+          pGrad.addColorStop(0, layer === 1 ? "#ffe4e6" : "#fb7185");
+          pGrad.addColorStop(0.55, "#e11d48");
+          pGrad.addColorStop(1, "#4c0519");
+
+          ctx.fillStyle = pGrad;
+          ctx.beginPath();
+          ctx.ellipse(px, py, lr * 0.52, lr * 0.36, ang, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // حروف Hanen خفيفة حول الوردة
+      ctx.font = "600 11px ui-monospace, monospace";
+      ctx.fillStyle = `rgba(255, 228, 230, ${0.38 * bloomP})`;
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2 - rot * 0.5;
+        const r = maxR * 1.15;
+        ctx.fillText(WORD, cx + Math.cos(a) * r - 14, headY + Math.sin(a) * r);
+      }
+    }
+
+    let start = performance.now();
+    let playing = false;
+
+    function tick(now) {
+      const t = ((now - start) / 1000) * PACE;
+      renderCode(t);
+      ctx.clearRect(0, 0, W, H);
+
+      const move = smoothstep(1.2, 3.6, t);
+      const clicking = t >= 3.7 && t <= 4.15;
+      const cursorAlpha = t < 1.2 ? 0 : 1 - smoothstep(4.5, 5.3, t);
+      const pulse = (t >= 3.8 && t <= 4.8) ? 1 - (t - 3.8) : 0;
+
+      if (t < 4.4) {
+        statusEl.textContent = "letter sealed";
+        retryHintEl.classList.remove("show");
+        captionEl.textContent = "";
+        countEl.textContent = "letters 0";
+        drawEnvelopeScene(t, 0, 0, Math.max(0, pulse), { visible: true, move, clicking, alpha: cursorAlpha });
+      } else if (t < 6.4) {
+        statusEl.textContent = "letter opening";
+        const openP = smoothstep(4.4, 5.8, t);
+        const fadeP = smoothstep(5.5, 6.4, t);
+        captionEl.textContent = "";
+        countEl.textContent = "letters 12";
+        drawEnvelopeScene(t, openP, fadeP, 0, { visible: false, move: 1, clicking: false, alpha: 0 });
+      } else {
+        const bloomP = smoothstep(6.4, 10.6, t);
+        statusEl.textContent = bloomP < 1 ? "letter blooming" : "for you";
+        drawRoseScene(t, bloomP);
+        const typed = Math.floor(smoothstep(8.2, 10.4, t) * FINAL_TEXT.length);
+        captionEl.textContent = FINAL_TEXT.slice(0, typed);
+        countEl.textContent = "letters 12";
+        retryHintEl.classList.toggle("show", bloomP >= 0.99);
+      }
+
+      if (playing) requestAnimationFrame(tick);
+    }
+
+    function startShow() {
+      lockEl.classList.add("hidden");
+      start = performance.now();
+      playing = true;
+      requestAnimationFrame(tick);
+    }
+
+    function tryUnlock() {
+      if (passEl.value.trim() === PASS) {
+        errEl.textContent = "";
+        startShow();
+      } else {
+        errEl.textContent = "Wrong password";
+      }
+    }
+
+    unlockBtn.addEventListener("click", tryUnlock);
+    passEl.addEventListener("keydown", e => { if (e.key === "Enter") tryUnlock(); });
+    stageCanvas.addEventListener("click", () => {
+      if (!lockEl.classList.contains("hidden")) return;
+      retryHintEl.classList.remove("show");
+      start = performance.now();
+    });
+  </script>
+</body>
+</html>
